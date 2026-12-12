@@ -1,0 +1,124 @@
+@import "tailwindcss";
+/* ---break---
+ */
+@custom-variant dark (&:is(.dark *));
+
+/* Palette: tweakcn "mono" (https://tweakcn.com/r/themes/mono.json), dark set.
+ *
+ * Mono is greyscale — every colour in it has chroma 0 — except `destructive`.
+ * The source ships oklch(); these are the same colours converted to hex, so
+ * nothing depends on oklch support.
+ *
+ * The app is dark-only (body paints --color-ink), so only mono's dark values
+ * are used. Its light set exists if a light mode is ever added.
+ *
+ * Mapping to mono's names:
+ *   ink     <- background   surface <- card      raised <- popover/secondary
+ *   line    <- border       muted   <- muted-foreground
+ *   text    <- foreground   danger  <- destructive
+ */
+@theme {
+  --color-ink: #0a0a0a;     /* page background      — mono background  0.1448 */
+  --color-surface: #191919; /* sidebar, inputs      — mono card        0.2134 */
+  --color-raised: #262626;  /* active/hover rows    — mono popover     0.2686 */
+  --color-line: #383838;    /* borders, dividers    — mono border      0.3407 */
+  --color-dim: #a1a1a1;     /* secondary text       — mono muted-fg    0.7090 */
+                            /* Named `dim`, not `muted`: shadcn spends `muted` on a
+                             * SURFACE (bg-muted) and `muted-foreground` on the text
+                             * over it. This app only ever meant the text. Keeping the
+                             * name would have painted bg-muted/72 in the coss status
+                             * bar and typing row light grey on a near-black page. */
+  --color-text: #fafafa;    /* primary text         — mono foreground  0.9851 */
+
+  /* Mono's own `primary` is #737373 (L 0.5555). It is not used verbatim
+   * because this app spends --color-brand two ways at once: as link text on
+   * dark, and as a button background carrying near-black `text-ink`. At
+   * #737373 both land at 4.17:1, under the 4.5:1 WCAG AA needs for normal
+   * text. This is the same greyscale ramp two steps lighter, which clears AA
+   * in every place the token is actually used:
+   *   link text on ink 6.87:1 · on surface 6.10:1 · on raised 5.25:1
+   *   text-ink on a bg-brand button 6.87:1
+   * For byte-exact mono, set this to #737373 and accept those numbers. */
+  --color-brand: #989898;
+
+  --color-danger: #ff6467;  /* the one non-grey     — mono destructive */
+
+  /* --color-warn is gone: it was unused, and mono defines no warning colour.
+   * Add one deliberately rather than inheriting an amber that would be the
+   * only hue in an otherwise greyscale interface. */
+
+  /* ---------------------------------------------------------------------
+   * shadcn token names, for the coss ui chat components.
+   *
+   * These are aliases, not new colours. coss states its variables are the
+   * same as shadcn/ui, and the palette above was itself derived from mono's
+   * shadcn tokens — each line already names its counterpart. So every value
+   * here is one of the eight greys above, and installing the components
+   * changes nothing visually.
+   *
+   * Two deliberate departures:
+   *
+   *  - `accent` is shadcn's *hover surface*, not an emphasis colour. This
+   *    app used --color-accent for the opposite job, which is why that token
+   *    is now --color-brand. Do not reintroduce --color-accent.
+   *
+   *  - `primary` takes brand #989898, not mono's own primary #737373.
+   *    Measured on this background #737373 is 4.17:1, under WCAG AA;
+   *    #989898 is 6.87:1.
+   * ------------------------------------------------------------------- */
+  --color-background: #0a0a0a;         /* = ink     */
+  --color-foreground: #fafafa;         /* = text    */
+  --color-card: #191919;               /* = surface */
+  --color-card-foreground: #fafafa;
+  --color-popover: #262626;            /* = raised  */
+  --color-popover-foreground: #fafafa;
+  --color-muted: #191919;              /* surface — NOT the old muted  */
+  --color-muted-foreground: #a1a1a1;   /* = dim                        */
+  --color-border: #383838;             /* = line    */
+  --color-input: #383838;
+  --color-secondary: #262626;
+  --color-secondary-foreground: #fafafa;
+  --color-accent: #262626;             /* hover surface — NOT the old accent */
+  --color-accent-foreground: #fafafa;
+  --color-primary: #989898;            /* = brand   */
+  --color-primary-foreground: #0a0a0a;
+  --color-ring: #989898;
+  --color-destructive: #ff6467;        /* = danger  */
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--color-ink);
+  color: var(--color-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* A chat log should sit at the bottom and grow upward. */
+.scroll-anchor {
+  overflow-anchor: auto;
+}
+/* ---break---
+ */
+@theme inline {
+  --animate-skeleton: skeleton 2s -1s infinite linear;
+  --color-destructive-foreground: var(--destructive-foreground);
+  @keyframes skeleton {
+  to {
+    background-position: -200% 0;
+    }
+  }
+}
+/* ---break---
+ */
+:root {
+  --destructive-foreground: var(--color-red-700);
+}
+/* ---break---
+ */
+.dark {
+  --destructive-foreground: var(--color-red-400);
+}
