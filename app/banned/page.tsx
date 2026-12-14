@@ -6,12 +6,13 @@ export default async function Banned() {
   const { data } = await supabase.auth.getClaims()
   if (!data?.claims) redirect('/')
 
-  const { data: profile } = await supabase
+  const { data: profile, error } = await supabase
     .from('profiles')
     .select('username, banned_at, ban_reason')
     .eq('id', data.claims.sub as string)
     .maybeSingle()
 
+  if (error) throw error
   // Not actually banned (or unbanned since) — send them back in.
   if (!profile?.banned_at) redirect('/r/general')
 

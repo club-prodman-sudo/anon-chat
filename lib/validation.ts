@@ -24,6 +24,6 @@ export const messageBodySchema = z
 export const onboardingSchema = z.object({
   username: usernameSchema,
   acceptedPolicy: z.literal(true, {
-    message: 'You must accept the privacy notice to continue.',
+    error: 'You must accept the privacy notice to continue.',
   }),
 })

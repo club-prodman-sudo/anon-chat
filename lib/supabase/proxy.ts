@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import type { Database } from '@/lib/database.types'
 
 // Routes reachable without being signed in.
 const PUBLIC_PREFIXES = ['/auth', '/privacy', '/rules']
@@ -11,7 +12,7 @@ function isPublic(pathname: string) {
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request })
 
-  const supabase = createServerClient(
+  const supabase = createServerClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
     {
@@ -56,7 +57,8 @@ export async function updateSession(request: NextRequest) {
 
   // Deliberately no profile or ban lookup here: the proxy runs on every
   // request, and a database round trip per request is wasteful. Membership and
-  // ban gating happen once per render in app/(chat)/layout.tsx instead.
+  // ban gating happen once per render in requireActiveProfile() (lib/auth.ts),
+  // which every signed-in page calls.
 
   return supabaseResponse
 }
@@ -68,8 +70,10 @@ function withSessionState(
   from: NextResponse,
   to: NextResponse
 ) {
-  from.cookies.getAll().forEach(({ name, value }) => {
-    to.cookies.set(name, value)
+  // The whole cookie, not just name and value: dropping the options turns a
+  // 400-day session cookie into one that dies with the browser.
+  from.cookies.getAll().forEach((cookie) => {
+    to.cookies.set(cookie)
   })
   for (const header of ['cache-control', 'expires', 'pragma']) {
     const value = from.headers.get(header)

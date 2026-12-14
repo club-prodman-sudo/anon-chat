@@ -68,11 +68,17 @@ export function AuthForm() {
     }
 
     // New accounts have no profile yet and need to pick a username.
-    const { data: profile } = await supabase
+    const { data: profile, error: profileError } = await supabase
       .from('profiles')
       .select('id, banned_at')
       .eq('id', data.user.id)
       .maybeSingle()
+
+    // A failed lookup is not a missing profile.
+    if (profileError) {
+      setError('Something went wrong. Please try again.')
+      return
+    }
 
     if (!profile) router.push('/onboarding')
     else if (profile.banned_at) router.push('/banned')

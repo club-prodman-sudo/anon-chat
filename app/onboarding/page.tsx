@@ -9,12 +9,13 @@ export default async function Onboarding() {
   if (!data?.claims) redirect('/')
 
   // Already onboarded — don't let them claim a second username.
-  const { data: profile } = await supabase
+  const { data: profile, error } = await supabase
     .from('profiles')
     .select('id')
     .eq('id', data.claims.sub as string)
     .maybeSingle()
 
+  if (error) throw error
   if (profile) redirect('/r/general')
 
   return (

@@ -20,7 +20,12 @@ export default function RootLayout({
     // --destructive-foreground would resolve to the light red-700.
     // The app has no light mode; this is permanent, not a toggle.
     <html lang="en" className="dark">
-      <body className="min-h-full">{children}</body>
+      <body className="min-h-full">
+        {/* Base UI portals its popups to the end of <body>. Isolating the app
+            in its own stacking context keeps every popup above it, whatever
+            z-index the page uses. */}
+        <div className="isolate">{children}</div>
+      </body>
     </html>
   )
 }

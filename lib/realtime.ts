@@ -6,7 +6,7 @@ import type { Message } from '@/lib/types'
 // ---------------------------------------------------------------------------
 // THE SWAPPABLE MODULE
 // ---------------------------------------------------------------------------
-// Every realtime detail in the app lives behind these two functions, so the
+// Every realtime detail in the app lives behind this one function, so the
 // transport can be replaced without touching any component.
 //
 // Today: Supabase Postgres Changes. Simple, respects RLS directly, and plenty
@@ -22,39 +22,72 @@ import type { Message } from '@/lib/types'
 // a `room:<slug>` topic). The signature below should not need to change.
 // ---------------------------------------------------------------------------
 
+export type ReactionEvent = {
+  message_id: number
+  user_id: string
+  emoji: string
+}
+
 export type RoomEvents = {
   onInsert: (message: Message) => void
   // A moderator's delete is a soft delete, so it arrives as an UPDATE.
   // Subscribing to it means removals appear live rather than on next reload.
   onUpdate: (message: Message) => void
+  onReactionAdd: (reaction: ReactionEvent) => void
+  onReactionRemove: (reaction: ReactionEvent) => void
+  // Fires on the first join AND after every automatic reconnect. Nothing sent
+  // while the channel was down is replayed, so the caller must refetch here.
+  onSubscribed: () => void
 }
 
+// One channel for messages and reactions together. The client only closes its
+// socket once no channels remain, so a second channel with its own lifetime
+// would keep idle tabs connected and defeat IDLE_DISCONNECT_MS below.
+//
+// Both reaction events are filtered by room_id, which message_reactions
+// carries as a denormalised column for exactly this reason (20261212000015).
+// A DELETE only reports the row's replica identity, which is why that table is
+// set to REPLICA IDENTITY FULL — otherwise room_id would be absent from the
+// old record, the filter would never match, and un-reacting would be invisible
+// to everyone except the person who clicked.
 export function subscribeToRoom(roomId: string, events: RoomEvents) {
   const supabase = createClient()
+  const filter = `room_id=eq.${roomId}`
 
   const channel = supabase
-    .channel(`room:${roomId}`)
+    .channel(`room:${roomId}`, {
+      // By default SUBSCRIBED means "joined", which can be before the database
+      // changes are flowing. Waiting closes that gap, so a refetch in
+      // onSubscribed cannot miss a message.
+      config: { postgres_changes_options: { wait: true } },
+    })
     .on(
       'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'messages',
-        filter: `room_id=eq.${roomId}`,
-      },
+      { event: 'INSERT', schema: 'public', table: 'messages', filter },
       (payload) => events.onInsert(payload.new as Message)
     )
     .on(
       'postgres_changes',
-      {
-        event: 'UPDATE',
-        schema: 'public',
-        table: 'messages',
-        filter: `room_id=eq.${roomId}`,
-      },
+      { event: 'UPDATE', schema: 'public', table: 'messages', filter },
       (payload) => events.onUpdate(payload.new as Message)
     )
-    .subscribe()
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'message_reactions', filter },
+      (payload) => events.onReactionAdd(payload.new as ReactionEvent)
+    )
+    .on(
+      'postgres_changes',
+      { event: 'DELETE', schema: 'public', table: 'message_reactions', filter },
+      (payload) => events.onReactionRemove(payload.old as ReactionEvent)
+    )
+    .subscribe((status, err) => {
+      if (status === 'SUBSCRIBED') events.onSubscribed()
+      // The client rejoins by itself; this is only so a failure is visible.
+      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        console.warn(`Realtime ${status} in room ${roomId}`, err)
+      }
+    })
 
   return () => {
     void supabase.removeChannel(channel)
@@ -68,57 +101,3 @@ export function subscribeToRoom(roomId: string, events: RoomEvents) {
 export const IDLE_DISCONNECT_MS = Number(
   process.env.NEXT_PUBLIC_IDLE_DISCONNECT_MS ?? 10 * 60 * 1000
 )
-
-// ---------------------------------------------------------------------------
-// Reactions
-// ---------------------------------------------------------------------------
-// A separate channel from messages, on the same swappable-module principle.
-//
-// Both events are filtered by room_id, which message_reactions carries as a
-// denormalised column for exactly this reason (20261212000015). A DELETE
-// only reports the row's replica identity, which is why that table is set to
-// REPLICA IDENTITY FULL — otherwise room_id would be absent from the old
-// record, the filter would never match, and un-reacting would be invisible
-// to everyone except the person who clicked.
-export type ReactionEvent = {
-  message_id: number
-  user_id: string
-  emoji: string
-}
-
-export type ReactionEvents = {
-  onAdd: (r: ReactionEvent) => void
-  onRemove: (r: ReactionEvent) => void
-}
-
-export function subscribeToReactions(roomId: string, events: ReactionEvents) {
-  const supabase = createClient()
-
-  const channel = supabase
-    .channel(`reactions:${roomId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'message_reactions',
-        filter: `room_id=eq.${roomId}`,
-      },
-      (payload) => events.onAdd(payload.new as ReactionEvent)
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: 'DELETE',
-        schema: 'public',
-        table: 'message_reactions',
-        filter: `room_id=eq.${roomId}`,
-      },
-      (payload) => events.onRemove(payload.old as ReactionEvent)
-    )
-    .subscribe()
-
-  return () => {
-    void supabase.removeChannel(channel)
-  }
-}

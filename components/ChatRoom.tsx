@@ -14,7 +14,6 @@ import { useSidebar } from '@/components/SidebarContext'
 import { dayFmt, timeFmt } from '@/lib/datetime'
 import {
   subscribeToRoom,
-  subscribeToReactions,
   IDLE_DISCONNECT_MS,
 } from '@/lib/realtime'
 import { messageBodySchema } from '@/lib/validation'
@@ -234,16 +233,24 @@ export function ChatRoom({
     [supabase]
   )
 
-  // -- realtime: messages -------------------------------------------------
+  // Newest id up to which this client is known to hold every message. Used
+  // after a reconnect to tell "a few to merge" from "more than a page missed".
+  const syncedId = useRef(initialMessages.at(-1)?.id ?? 0)
+
+  // -- realtime -------------------------------------------------------------
   useEffect(() => {
     let unsubscribe: (() => void) | null = null
     let idleTimer: ReturnType<typeof setTimeout> | null = null
+    // False from each (re)subscribe until its refetch lands: live messages
+    // arriving in between may sit on the far side of a gap.
+    let synced = false
 
     // The realtime payload is the messages row alone: no embedded author,
     // no quoted parent, no reactions. The author comes from the cache, and
     // the quote has to be resolved too — without this an arriving reply
     // renders as a plain message and only grows its quote on reload.
     const handle = async (m: Message) => {
+      if (synced) syncedId.current = Math.max(syncedId.current, m.id)
       const author = await resolveAuthor(m.author_id)
       const reply_to = m.reply_to_id
         ? await resolveQuote(m.reply_to_id)
@@ -256,6 +263,42 @@ export function ChatRoom({
       unsubscribe = subscribeToRoom(room.id, {
         onInsert: (m) => void handle(m),
         onUpdate: (m) => void handle(m),
+        onReactionAdd: (r) =>
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === r.message_id &&
+              !m.reactions.some(
+                (x) => x.emoji === r.emoji && x.user_id === r.user_id
+              )
+                ? {
+                    ...m,
+                    reactions: [
+                      ...m.reactions,
+                      { emoji: r.emoji, user_id: r.user_id },
+                    ],
+                  }
+                : m
+            )
+          ),
+        onReactionRemove: (r) =>
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === r.message_id
+                ? {
+                    ...m,
+                    reactions: m.reactions.filter(
+                      (x) => !(x.emoji === r.emoji && x.user_id === r.user_id)
+                    ),
+                  }
+                : m
+            )
+          ),
+        // Covers the first join, a dropped network and a return from idle:
+        // whatever was sent while the channel was down is fetched here.
+        onSubscribed: () => {
+          synced = false
+          void refetch()
+        },
       })
     }
     const disconnect = () => {
@@ -264,23 +307,39 @@ export function ChatRoom({
     }
 
     const refetch = async () => {
-      const { data } = await supabase
+      const { data, error: refetchError } = await supabase
         .from('messages')
         .select(MESSAGE_SELECT)
         .eq('room_id', room.id)
         .order('id', { ascending: false })
         .limit(PAGE_SIZE)
-        .returns<MessageWithAuthor[]>()
-      if (data) {
-        data.forEach((m) => {
-          if (m.author) authorCache.current.set(m.author_id, m.author)
-        })
-        setMessages((prev) => {
-          const byId = new Map(prev.map((m) => [m.id, m]))
-          data.forEach((m) => byId.set(m.id, m))
-          return [...byId.values()].sort((a, b) => a.id - b.id)
-        })
+        .overrideTypes<MessageWithAuthor[], { merge: false }>()
+      if (refetchError) {
+        console.error('Could not catch up on messages', refetchError)
+        setError('Some recent messages may be missing. Reload to see them.')
+        return
       }
+      data.forEach((m) => {
+        if (m.author) authorCache.current.set(m.author_id, m.author)
+      })
+
+      // A full page that starts after everything we held means more than a
+      // page was missed. Merging would hide a hole mid-history, so drop the
+      // older messages and let "Load earlier" walk back through them.
+      const oldest = data.at(-1)
+      const gapFrom =
+        oldest && data.length === PAGE_SIZE && oldest.id > syncedId.current
+          ? oldest.id
+          : null
+      setMessages((prev) => {
+        const kept = gapFrom ? prev.filter((m) => m.id >= gapFrom) : prev
+        const byId = new Map(kept.map((m) => [m.id, m]))
+        data.forEach((m) => byId.set(m.id, m))
+        return [...byId.values()].sort((a, b) => a.id - b.id)
+      })
+      if (gapFrom) setHasMore(true)
+      syncedId.current = Math.max(syncedId.current, data[0]?.id ?? 0)
+      synced = true
     }
 
     const onVisibility = () => {
@@ -289,10 +348,7 @@ export function ChatRoom({
       } else {
         if (idleTimer) clearTimeout(idleTimer)
         idleTimer = null
-        if (!unsubscribe) {
-          connect()
-          void refetch()
-        }
+        connect() // no-op if still connected; refetches once subscribed
       }
     }
 
@@ -304,43 +360,6 @@ export function ChatRoom({
       disconnect()
     }
   }, [room.id, resolveAuthor, resolveQuote, upsert, supabase])
-
-  // -- realtime: reactions ------------------------------------------------
-  useEffect(() => {
-    const unsubscribe = subscribeToReactions(room.id, {
-      onAdd: (r) =>
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === r.message_id &&
-            !m.reactions.some(
-              (x) => x.emoji === r.emoji && x.user_id === r.user_id
-            )
-              ? {
-                  ...m,
-                  reactions: [
-                    ...m.reactions,
-                    { emoji: r.emoji, user_id: r.user_id },
-                  ],
-                }
-              : m
-          )
-        ),
-      onRemove: (r) =>
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === r.message_id
-              ? {
-                  ...m,
-                  reactions: m.reactions.filter(
-                    (x) => !(x.emoji === r.emoji && x.user_id === r.user_id)
-                  ),
-                }
-              : m
-          )
-        ),
-    })
-    return unsubscribe
-  }, [room.id])
 
   // -- mention lookup -----------------------------------------------------
   useEffect(() => {
@@ -460,7 +479,12 @@ export function ChatRoom({
           .eq('emoji', emoji)
       : await supabase
           .from('message_reactions')
-          .insert({ message_id: m.id, user_id: me.id, emoji })
+          .insert({
+            message_id: m.id,
+            room_id: room.id,
+            user_id: me.id,
+            emoji,
+          })
 
     if (reactError) {
       // Put it back. A refused reaction is usually the rate limit (23514) or
@@ -490,18 +514,24 @@ export function ChatRoom({
   async function loadOlder() {
     const oldest = messages[0]
     if (!oldest) return
+    setError(null)
     setLoadingOlder(true)
-    const { data } = await supabase
+    const { data, error: olderError } = await supabase
       .from('messages')
       .select(MESSAGE_SELECT)
       .eq('room_id', room.id)
       .lt('id', oldest.id) // keyset, not offset: stays correct as rows land
       .order('id', { ascending: false })
       .limit(PAGE_SIZE)
-      .returns<MessageWithAuthor[]>()
+      .overrideTypes<MessageWithAuthor[], { merge: false }>()
     setLoadingOlder(false)
 
-    if (!data || data.length === 0) {
+    if (olderError) {
+      // Keep the button: there is still history, it just did not load.
+      setError('Could not load earlier messages. Please try again.')
+      return
+    }
+    if (data.length === 0) {
       setHasMore(false)
       return
     }

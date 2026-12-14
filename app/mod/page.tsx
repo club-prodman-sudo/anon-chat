@@ -16,21 +16,23 @@ type LogRow = {
 export default async function ModPage() {
   const { supabase, profile } = await requireModerator()
 
-  const { data: students } = await supabase
+  const { data: students, error: studentsError } = await supabase
     .from('profiles')
     .select('*')
     .order('created_at', { ascending: false })
     .limit(200)
-    .returns<Profile[]>()
+    .overrideTypes<Profile[], { merge: false }>()
+  if (studentsError) throw studentsError
 
-  const { data: log } = await supabase
+  const { data: log, error: logError } = await supabase
     .from('moderation_actions')
     .select('id, action, reason, created_at, actor_id, target_user_id')
     .order('created_at', { ascending: false })
     .limit(50)
-    .returns<LogRow[]>()
+    .overrideTypes<LogRow[], { merge: false }>()
+  if (logError) throw logError
 
-  const byId = new Map((students ?? []).map((s) => [s.id, s.username]))
+  const byId = new Map(students.map((s) => [s.id, s.username]))
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
@@ -53,15 +55,15 @@ export default async function ModPage() {
         take is logged below with your name against it.
       </p>
 
-      <ModPanel students={students ?? []} me={profile} />
+      <ModPanel students={students} me={profile} />
 
       <section className="mt-10">
         <h2 className="text-sm font-medium text-dim">Recent actions</h2>
         <ul className="mt-3 divide-y divide-line overflow-hidden rounded-lg border border-line">
-          {(log ?? []).length === 0 && (
+          {log.length === 0 && (
             <li className="px-4 py-3 text-sm text-dim">Nothing yet.</li>
           )}
-          {(log ?? []).map((row) => (
+          {log.map((row) => (
             <li key={row.id} className="px-4 py-3 text-sm">
               <span className="font-medium">
                 {byId.get(row.actor_id) ?? 'someone'}

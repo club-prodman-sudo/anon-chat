@@ -1,3 +1,4 @@
+import 'server-only'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import type { Profile } from '@/lib/types'
@@ -18,12 +19,15 @@ export async function requireActiveProfile() {
   const { data } = await supabase.auth.getClaims()
   if (!data?.claims) redirect('/')
 
-  const { data: profile } = await supabase
+  const { data: profile, error } = await supabase
     .from('profiles')
     .select('*')
     .eq('id', data.claims.sub as string)
     .maybeSingle<Profile>()
 
+  // A failed query is not a missing profile. Without this, a brief database
+  // outage sends existing students to pick a second username.
+  if (error) throw error
   if (!profile) redirect('/onboarding')
   if (profile.banned_at) redirect('/banned')
 

@@ -9,12 +9,13 @@ export default async function Landing() {
 
   // Already signed in? Skip the landing page.
   if (data?.claims) {
-    const { data: profile } = await supabase
+    const { data: profile, error } = await supabase
       .from('profiles')
       .select('id')
       .eq('id', data.claims.sub as string)
       .maybeSingle()
 
+    if (error) throw error
     redirect(profile ? '/r/general' : '/onboarding')
   }
 
